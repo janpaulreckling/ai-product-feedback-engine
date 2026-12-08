@@ -50,11 +50,16 @@ def main() -> None:
     for r in rows[:3]:
         print(f"      #{r['priority_rank']} {r['issue_tag']}: score {r['priority_score']:.1f}, ${r['arr_impact_usd']:,.0f} ARR impact")
 
-    print("[5/5] Charts + dashboard -> reports/charts/, reports/dashboard.html")
+    print("[5/5] Charts + dashboard -> reports/charts/, reports/dashboard.html, docs/index.html (GitHub Pages)")
     chart_paths = charts.render_charts(rows, ROOT / "reports" / "charts")
     escalations = json.loads((ROOT / "output" / "urgent_escalations.json").read_text())
-    dashboard.write_dashboard(ROOT / "reports" / "dashboard.html", rows, m, escalations, tri["triaged"], cfg,
-                              chart_paths, "mock" if a.mock else a.model)
+    html = dashboard.render_dashboard(rows, m, escalations, tri["triaged"], cfg,
+                                      chart_paths, "mock" if a.mock else a.model)
+    # Both copies come from one render, so they cannot drift apart. docs/ is published via GitHub Pages:
+    # it must only ever hold synthetic data (the dashboard embeds the generated feedback samples).
+    for target in (ROOT / "reports" / "dashboard.html", ROOT / "docs" / "index.html"):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(html, encoding="utf-8")
 
     bad = evaluate_llm.failed_gates(m, cfg["quality_gates"])
     if bad:

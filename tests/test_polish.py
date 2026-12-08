@@ -107,3 +107,13 @@ def test_dashboard_payload_is_valid_json_and_matches(built):
 def test_dashboard_script_injection_is_neutralized():
     s = dashboard._json_for_script({"t": "</script><script>alert(1)</script>"})
     assert "</script" not in s and json.loads(s.replace("<\\/", "</"))["t"].startswith("</script>")
+
+
+def test_pages_copy_matches_report():
+    """docs/index.html (GitHub Pages) must be byte-identical to reports/dashboard.html; main.py writes both."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    report, pages = root / "reports" / "dashboard.html", root / "docs" / "index.html"
+    if not report.exists() or not pages.exists():
+        pytest.skip("run `python main.py --mock` first to generate the dashboard")
+    assert pages.read_bytes() == report.read_bytes(), "regenerate with `python main.py --mock`"
