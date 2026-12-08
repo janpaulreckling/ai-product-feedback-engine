@@ -7,10 +7,14 @@
 --   * Retention (30d) = user has any event >= 30 days after signup.
 --   * ARR = MRR * 12. ARR at risk = active ARR x churn-risk weight; churned ARR (canceled subs) is added in full.
 --   * Retention excludes right-censored users (day-30 mark after the last observed event).
+--   * priority_score = 100 x weighted mean of three components, each scaled 0-1 by its max across issues:
+--     ARR impact (churn-weighted active + churned ARR), retention drop (affected vs unaffected), feedback volume.
+--     Weights come from config/scoring_config.json.
 --   * All ratios are protected with NULLIF / COALESCE. Results are correlational, not causal.
 
-CREATE OR REPLACE TEMP VIEW risk_weight AS
-SELECT * FROM (VALUES (3, 'high', 0.60), (2, 'medium', 0.30), (1, 'low', 0.10)) t(risk_rank, churn_risk, weight);
+-- Registered by Python from config/scoring_config.json:
+--   risk_weight(risk_rank, churn_risk, weight)    churn-risk share of ARR treated as at risk
+--   priority_weights(arr_at_risk, retention_delta, feedback_volume)
 
 -- One row per (user, tag): worst churn risk seen and number of mentions.
 CREATE OR REPLACE TEMP VIEW issue_user AS
@@ -87,23 +91,32 @@ WITH scored AS (
          funnel_rate_affected - funnel_rate_unaffected AS funnel_delta,
          retention_affected - retention_unaffected     AS retention_delta,
          CASE WHEN category = 'feature_request' THEN 'Revenue Opportunity' ELSE 'ARR at Risk' END AS impact_type,
-         -- priority = (churn-weighted ARR still at risk + ARR already lost), scaled up by how much worse
-         -- affected users retain / convert. Churned ARR counts in full so fully-churned issues are not hidden.
-         (weighted_arr_usd + churned_arr_usd) * (1
-             + GREATEST(-COALESCE(retention_affected - retention_unaffected, 0), 0)
-             + GREATEST(-COALESCE(funnel_rate_affected - funnel_rate_unaffected, 0), 0)) AS priority_score
+         (weighted_arr_usd + churned_arr_usd) AS arr_impact_usd,
+         GREATEST(-COALESCE(retention_affected - retention_unaffected, 0), 0) AS retention_drop
   FROM tag_impact t
+), scaled AS (
+  SELECT scored.*,
+         COALESCE(arr_impact_usd / NULLIF(MAX(arr_impact_usd) OVER (), 0), 0)   AS arr_scaled,
+         COALESCE(retention_drop / NULLIF(MAX(retention_drop) OVER (), 0), 0)   AS retention_scaled,
+         COALESCE(affected_users / NULLIF(MAX(affected_users) OVER (), 0), 0)   AS volume_scaled
+  FROM scored
+), final AS (
+  SELECT scaled.*,
+         100 * (w.arr_at_risk * arr_scaled + w.retention_delta * retention_scaled + w.feedback_volume * volume_scaled)
+             / NULLIF(w.arr_at_risk + w.retention_delta + w.feedback_volume, 0) AS priority_score
+  FROM scaled CROSS JOIN priority_weights w
 )
 SELECT RANK() OVER (ORDER BY priority_score DESC, issue_tag) AS priority_rank,
        issue_tag, category, product_area, impact_type, affected_users,
        funnel_step, funnel_rate_affected, funnel_rate_unaffected, funnel_delta,
        retention_affected, retention_unaffected, retention_delta,
        exposed_arr_usd, weighted_arr_usd, churned_arr_usd,
+       arr_impact_usd, retention_drop,
        (weighted_arr_usd + churned_arr_usd) / NULLIF(SUM(weighted_arr_usd + churned_arr_usd) OVER (), 0) AS share_of_total_impact,
        priority_score,
        CASE WHEN RANK() OVER (ORDER BY priority_score DESC, issue_tag) <= 3 THEN 'P0'
             WHEN RANK() OVER (ORDER BY priority_score DESC, issue_tag) <= 6 THEN 'P1'
             ELSE 'P2' END AS priority_tier
-FROM scored;
+FROM final;
 
 SELECT * FROM roadmap_matrix ORDER BY priority_rank;

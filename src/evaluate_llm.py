@@ -10,12 +10,13 @@ from src.triage_agent import DEFAULT_MODEL, get_backend, read_jsonl, triage_item
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Assumed list prices (USD per 1M tokens) used for the cost *estimate*; verify against current pricing.
-PRICE_IN_PER_MTOK = 1.00
-PRICE_OUT_PER_MTOK = 5.00
+from src.config import load_config
 
-# Product Owner acceptance thresholds.
-THRESHOLDS = {"category_accuracy": 0.85, "high_risk_precision": 0.75, "high_risk_recall": 0.80}
+# Pricing and quality gates live in config/scoring_config.json (loaded per run; see load_config).
+_CFG = load_config()
+PRICE_IN_PER_MTOK = _CFG["llm_pricing"]["input_per_mtok"]
+PRICE_OUT_PER_MTOK = _CFG["llm_pricing"]["output_per_mtok"]
+THRESHOLDS = {k: _CFG["quality_gates"][k] for k in ("category_accuracy", "high_risk_precision", "high_risk_recall")}
 
 
 def safe_div(num: float, den: float) -> float:
@@ -43,11 +44,13 @@ def percentile(values: List[float], q: float) -> float:
     return s[min(len(s) - 1, int(round(q * (len(s) - 1))))]
 
 
-def estimate_cost(input_tokens: int, output_tokens: int) -> float:
-    return input_tokens / 1e6 * PRICE_IN_PER_MTOK + output_tokens / 1e6 * PRICE_OUT_PER_MTOK
+def estimate_cost(input_tokens: int, output_tokens: int, pricing: Optional[Dict] = None) -> float:
+    p_in = pricing["input_per_mtok"] if pricing else PRICE_IN_PER_MTOK
+    p_out = pricing["output_per_mtok"] if pricing else PRICE_OUT_PER_MTOK
+    return input_tokens / 1e6 * p_in + output_tokens / 1e6 * p_out
 
 
-def compute_metrics(gold: List[dict], results) -> Dict[str, object]:
+def compute_metrics(gold: List[dict], results, pricing: Optional[Dict] = None) -> Dict[str, object]:
     assert len(gold) == len(results), f"gold ({len(gold)}) and results ({len(results)}) differ in length"
     g = lambda k: [row[k] for row in gold]  # noqa: E731
     p = lambda k: [getattr(r, k) for r in results]  # noqa: E731
@@ -67,29 +70,33 @@ def compute_metrics(gold: List[dict], results) -> Dict[str, object]:
         "high_risk_counts": hr,
         "latency_avg_ms": safe_div(sum(lat), len(lat)), "latency_p95_ms": percentile(lat, 0.95),
         "input_tokens": tin, "output_tokens": tout,
-        "est_cost_usd": estimate_cost(tin, tout),
-        "est_cost_per_1k_items_usd": safe_div(estimate_cost(tin, tout), len(gold)) * 1000,
+        "est_cost_usd": estimate_cost(tin, tout, pricing),
+        "est_cost_per_1k_items_usd": safe_div(estimate_cost(tin, tout, pricing), len(gold)) * 1000,
         "confusion": confusion,
     }
 
 
-def failed_gates(m: Dict[str, object]) -> List[str]:
-    return [k for k, t in THRESHOLDS.items() if m[k] < t]
+def failed_gates(m: Dict[str, object], gates: Optional[Dict[str, float]] = None) -> List[str]:
+    return [k for k, t in (gates or THRESHOLDS).items() if k in THRESHOLDS and m[k] < t]
 
 
-def render_scorecard(m: Dict[str, object], backend_name: str, errors: List[dict]) -> str:
+def render_scorecard(m: Dict[str, object], backend_name: str, errors: List[dict], config: Optional[Dict] = None) -> str:
+    cfg = config or load_config()
+    gates, pricing = cfg["quality_gates"], cfg["llm_pricing"]
     pct = lambda x: f"{x * 100:.1f}%"  # noqa: E731
-    gate = lambda k, v: "PASS" if v >= THRESHOLDS[k] else "FAIL"  # noqa: E731
+    gate = lambda k, v: "PASS" if v >= gates[k] else "FAIL"  # noqa: E731
     hc = m["high_risk_counts"]
     lines = [
         "# LLM Triage Evaluation Scorecard", "",
         f"- Backend: `{backend_name}`" + (" (deterministic offline mock; latency is simulated)" if backend_name == "mock" else ""),
-        f"- Gold-standard items: **{m['n']}** (`data/gold_standard_eval.jsonl`)", "",
+        f"- Gold-standard items: **{m['n']}** (`data/gold_standard_eval.jsonl`)",
+        *(["- **Honest baseline:** these are deterministic keyword-rule results. No live LLM has been measured yet; "
+           "run `python main.py --live` with `ANTHROPIC_API_KEY` set to add real numbers."] if backend_name == "mock" else []), "",
         "## Quality", "",
         "| Metric | Value | Threshold | Gate |", "|---|---|---|---|",
-        f"| Category accuracy | {pct(m['category_accuracy'])} | >= {pct(THRESHOLDS['category_accuracy'])} | {gate('category_accuracy', m['category_accuracy'])} |",
-        f"| High churn-risk precision | {pct(m['high_risk_precision'])} | >= {pct(THRESHOLDS['high_risk_precision'])} | {gate('high_risk_precision', m['high_risk_precision'])} |",
-        f"| High churn-risk recall | {pct(m['high_risk_recall'])} | >= {pct(THRESHOLDS['high_risk_recall'])} | {gate('high_risk_recall', m['high_risk_recall'])} |",
+        f"| Category accuracy | {pct(m['category_accuracy'])} | >= {pct(gates['category_accuracy'])} | {gate('category_accuracy', m['category_accuracy'])} |",
+        f"| High churn-risk precision | {pct(m['high_risk_precision'])} | >= {pct(gates['high_risk_precision'])} | {gate('high_risk_precision', m['high_risk_precision'])} |",
+        f"| High churn-risk recall | {pct(m['high_risk_recall'])} | >= {pct(gates['high_risk_recall'])} | {gate('high_risk_recall', m['high_risk_recall'])} |",
         f"| High churn-risk F1 | {pct(m['high_risk_f1'])} | - | - |",
         f"| Product-area accuracy | {pct(m['product_area_accuracy'])} | - | - |",
         f"| Issue-tag accuracy | {pct(m['issue_tag_accuracy'])} | - | - |",
@@ -102,7 +109,7 @@ def render_scorecard(m: Dict[str, object], backend_name: str, errors: List[dict]
         f"| Tokens (in / out) | {m['input_tokens']:,} / {m['output_tokens']:,} |",
         f"| Estimated cost (this run) | ${m['est_cost_usd']:.4f} |",
         f"| Estimated cost per 1,000 items | ${m['est_cost_per_1k_items_usd']:.2f} |", "",
-        f"_Cost uses assumed prices of ${PRICE_IN_PER_MTOK:.2f} / ${PRICE_OUT_PER_MTOK:.2f} per 1M input/output tokens; "
+        f"_Cost uses assumed prices of ${pricing['input_per_mtok']:.2f} / ${pricing['output_per_mtok']:.2f} per 1M input/output tokens (`config/scoring_config.json`); "
         "the mock backend spends $0 in reality and estimates tokens as chars/4._", "",
         "## Category confusion matrix (rows = gold, cols = predicted)", "",
         "| gold \\ pred | " + " | ".join(CATEGORIES) + " |", "|---|" + "---|" * len(CATEGORIES),
@@ -120,11 +127,12 @@ def render_scorecard(m: Dict[str, object], backend_name: str, errors: List[dict]
 
 
 def run(data_dir: Path = ROOT / "data", report_dir: Path = ROOT / "reports",
-        mock: bool = True, model: str = DEFAULT_MODEL) -> Dict[str, object]:
+        mock: bool = True, model: str = DEFAULT_MODEL, config: Optional[Dict] = None) -> Dict[str, object]:
+    cfg = config or load_config()
     gold = read_jsonl(Path(data_dir) / "gold_standard_eval.jsonl")
     backend = get_backend(mock, model)
     results = triage_items(gold, backend)
-    m = compute_metrics(gold, results)
+    m = compute_metrics(gold, results, cfg["llm_pricing"])
     errors = [
         {"id": g["feedback_id"], "gold": f"{g['category']} / {g['churn_risk']}",
          "pred": f"{r.category} / {r.churn_risk}", "text": g["text"]}
@@ -133,7 +141,7 @@ def run(data_dir: Path = ROOT / "data", report_dir: Path = ROOT / "reports",
     ]
     report_dir = Path(report_dir)
     report_dir.mkdir(parents=True, exist_ok=True)
-    (report_dir / "eval_scorecard.md").write_text(render_scorecard(m, backend.name, errors))
+    (report_dir / "eval_scorecard.md").write_text(render_scorecard(m, backend.name, errors, cfg))
     return m
 
 

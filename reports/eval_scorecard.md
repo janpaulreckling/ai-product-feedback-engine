@@ -2,6 +2,7 @@
 
 - Backend: `mock` (deterministic offline mock; latency is simulated)
 - Gold-standard items: **40** (`data/gold_standard_eval.jsonl`)
+- **Honest baseline:** these are deterministic keyword-rule results. No live LLM has been measured yet; run `python main.py --live` with `ANTHROPIC_API_KEY` set to add real numbers.
 
 ## Quality
 
@@ -27,7 +28,7 @@ High-risk confusion: TP=8, FP=3, FN=2
 | Estimated cost (this run) | $0.0193 |
 | Estimated cost per 1,000 items | $0.48 |
 
-_Cost uses assumed prices of $1.00 / $5.00 per 1M input/output tokens; the mock backend spends $0 in reality and estimates tokens as chars/4._
+_Cost uses assumed prices of $1.00 / $5.00 per 1M input/output tokens (`config/scoring_config.json`); the mock backend spends $0 in reality and estimates tokens as chars/4._
 
 ## Category confusion matrix (rows = gold, cols = predicted)
 

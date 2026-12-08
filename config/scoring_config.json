@@ -1,0 +1,31 @@
+{
+  "priority_weights": {
+    "arr_at_risk": 0.60,
+    "retention_delta": 0.30,
+    "feedback_volume": 0.10,
+    "rationale": {
+      "arr_at_risk": "Revenue impact is weighted highest because the roadmap exists to protect and grow revenue: ARR at risk (churn-weighted active ARR plus ARR already lost) is the only component measured in dollars and is directly comparable across bugs, billing issues and feature requests.",
+      "retention_delta": "The 30-day retention gap (affected vs. unaffected users) is the leading indicator of future churn. It validates that an issue actually hurts behavior, but it is a rate on small cohorts and therefore noisier than dollars, so it gets half the weight of revenue.",
+      "feedback_volume": "Mention count is a weak proxy: loud issues are not always costly ones, and volume is skewed by channel and by who bothers to write. It acts as a tie-breaker, not a driver."
+    },
+    "method": "Each component is scaled to 0-1 by dividing by the maximum across all issues; priority_score = 100 * sum(weight * scaled component) / sum(weights)."
+  },
+  "churn_risk_weights": {
+    "high": 0.60,
+    "medium": 0.30,
+    "low": 0.10,
+    "rationale": "Share of an affected user's active ARR treated as at risk, by the churn risk the triage model assigned to their feedback. Product Owner assumption; revisit once real churn outcomes can calibrate it."
+  },
+  "llm_pricing": {
+    "currency": "USD",
+    "input_per_mtok": 1.00,
+    "output_per_mtok": 5.00,
+    "rationale": "Assumed list prices per 1M tokens for a small, fast model tier, used only for cost estimates in the eval scorecard. Verify against current provider pricing before quoting; the offline mock spends $0 in reality."
+  },
+  "quality_gates": {
+    "category_accuracy": 0.85,
+    "high_risk_precision": 0.75,
+    "high_risk_recall": 0.80,
+    "rationale": "Acceptance thresholds set by the Product Owner for routing decisions: recall protects against missing at-risk customers, precision limits false escalations."
+  }
+}
