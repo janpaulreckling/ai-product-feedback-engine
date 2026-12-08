@@ -7,6 +7,7 @@ from pathlib import Path
 from src import evaluate_llm, generate_data, impact, triage_agent
 
 ROOT = Path(__file__).resolve().parent
+MAX_ERROR_RATE = 0.10  # live mode: abort before eval/SQL if more than 10% of items failed
 
 
 def main() -> None:
@@ -20,7 +21,12 @@ def main() -> None:
     print("     ", generate_data.generate(ROOT / "data"))
 
     print(f"[2/4] AI triage ({'mock' if a.mock else a.model}) -> output/")
-    print("     ", triage_agent.run(ROOT / "data", ROOT / "output", mock=a.mock, model=a.model))
+    tri = triage_agent.run(ROOT / "data", ROOT / "output", mock=a.mock, model=a.model)
+    print("     ", tri)
+    error_rate = tri["errors"] / tri["triaged"] if tri["triaged"] else 0.0
+    if error_rate > MAX_ERROR_RATE:
+        print(f"FAIL: {error_rate:.0%} of items errored (max {MAX_ERROR_RATE:.0%}); see output/triage_errors.json")
+        raise SystemExit(1)
 
     print("[3/4] Evaluating against gold standard -> reports/eval_scorecard.md")
     m = evaluate_llm.run(ROOT / "data", ROOT / "reports", mock=a.mock, model=a.model)

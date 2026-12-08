@@ -2,9 +2,9 @@
 
 Ranked by priority score = (churn-weighted active ARR + churned ARR) x (1 + retention gap + funnel gap). Generated from AI-extracted issue tags joined to product events and subscriptions (`sql/feature_impact.sql`).
 
-Total churn-weighted ARR across all tags: **$12,612**
+Total impact (churn-weighted active ARR + churned ARR) across all tags: **$37,884**
 
-| Rank | Tier | Issue tag | Category | Area | Affected users | Funnel delta | 30d retention delta | Exposed ARR | Weighted ARR | Churned ARR | Impact type | Share |
+| Rank | Tier | Issue tag | Category | Area | Affected users | Funnel delta | 30d retention delta | Exposed ARR | Weighted ARR | Churned ARR | Impact type | Share of total impact |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 1 | P0 | `double_charge` | billing_friction | billing | 17 | n/a | -36.3 pp | $2,928 | $1,296 | $7,188 | ARR at Risk | 22.4% |
 | 2 | P0 | `cant_cancel` | billing_friction | billing | 16 | n/a | -15.1 pp | $6,348 | $3,809 | $5,100 | ARR at Risk | 23.5% |

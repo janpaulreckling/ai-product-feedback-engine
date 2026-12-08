@@ -37,14 +37,14 @@ def _pp(x) -> str:
 
 
 def render_roadmap(rows: List[Dict[str, object]]) -> str:
-    total_weighted = sum(r["weighted_arr_usd"] for r in rows)
+    total_weighted = sum(r["weighted_arr_usd"] + r["churned_arr_usd"] for r in rows)
     fully_churned = [r["issue_tag"] for r in rows if r["exposed_arr_usd"] == 0 and r["churned_arr_usd"] > 0]
     lines = [
         "# Product Roadmap Priority Matrix", "",
         "Ranked by priority score = (churn-weighted active ARR + churned ARR) x (1 + retention gap + funnel gap). "
         "Generated from AI-extracted issue tags joined to product events and subscriptions (`sql/feature_impact.sql`).", "",
-        f"Total churn-weighted ARR across all tags: **${total_weighted:,.0f}**", "",
-        "| Rank | Tier | Issue tag | Category | Area | Affected users | Funnel delta | 30d retention delta | Exposed ARR | Weighted ARR | Churned ARR | Impact type | Share |",
+        f"Total impact (churn-weighted active ARR + churned ARR) across all tags: **${total_weighted:,.0f}**", "",
+        "| Rank | Tier | Issue tag | Category | Area | Affected users | Funnel delta | 30d retention delta | Exposed ARR | Weighted ARR | Churned ARR | Impact type | Share of total impact |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in rows:
